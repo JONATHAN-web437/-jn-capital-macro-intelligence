@@ -6,6 +6,7 @@ import requests
 from dotenv import load_dotenv
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
+from concurrent.futures import ThreadPoolExecutor
 
 load_dotenv()
 
@@ -31,14 +32,25 @@ SERIES = {
     # EMPLOYMENT
     "unemployment": ("UNRATE", "Unemployment Rate", "%"),
     "payrolls": ("PAYEMS", "Nonfarm Payroll Employment", "thousands"),
+    "adp_payrolls": ("ADPMNUSNERSA", "ADP Private Payroll Employment", "persons"),
+    "jolts_openings": ("JTSJOL", "JOLTS Job Openings", "thousands"),
+    "jolts_hires": ("JTSHIR", "JOLTS Hires Rate", "%"),
+    "jolts_quits": ("JTSQUR", "JOLTS Quits Rate", "%"),
     "jobless_claims": ("ICSA", "Initial Jobless Claims", "claims"),
+    "continuing_claims": ("CCSA", "Continuing Jobless Claims", "claims"),
+    "hourly_earnings": ("CES0500000003", "Average Hourly Earnings", "dollars"),
+    "participation": ("CIVPART", "Labour Force Participation Rate", "%"),
 
     # ECONOMIC GROWTH
     "gdp": ("GDPC1", "Real Gross Domestic Product", "billions of dollars"),
+    "gdp_growth": ("A191RL1Q225SBEA", "Real GDP Growth (QoQ, annualized)", "%"),
     "industrial": ("INDPRO", "Industrial Production Index", "index"),
+    "ppi": ("PPIFIS", "Producer Price Index - Final Demand", "index"),
+    "consumer_sentiment": ("UMCSENT", "University of Michigan Consumer Sentiment", "index"),
 
     # CONSUMER ACTIVITY
     "retail_sales": ("RRSFS", "Real Retail and Food Services Sales", "millions of dollars"),
+    "nominal_retail_sales": ("RSAFS", "Advance Retail Sales", "millions of dollars"),
 
 }
 
@@ -843,16 +855,54 @@ def calculate_yoy_inflation(series_id, years=5):
 
     df = fred_historical(series_id, years)
 
-    if df.empty or len(df) < 13:
+    if df.empty or len(df) < 2:
         return pd.DataFrame()
 
     df = df.copy()
 
-    df["YoY Inflation (%)"] = (
-        df["Value"].pct_change(periods=12) * 100
+    # Match the exact previous calendar month
+    previous_month = df[["Date", "Value"]].copy()
+
+    previous_month["Date"] = (
+        previous_month["Date"] + pd.DateOffset(months=1)
     )
 
-    df = df.dropna()
+    previous_month = previous_month.rename(
+        columns={"Value": "Previous Month Value"}
+    )
+
+    df = df.merge(
+        previous_month,
+        on="Date",
+        how="left"
+    )
+
+    # Calculate month-over-month inflation
+    df["MoM Inflation (%)"] = (
+        (df["Value"] / df["Previous Month Value"]) - 1
+    ) * 100
+
+    # Match the exact same calendar month one year earlier
+    previous_year = df[["Date", "Value"]].copy()
+
+    previous_year["Date"] = (
+        previous_year["Date"] + pd.DateOffset(years=1)
+    )
+
+    previous_year = previous_year.rename(
+        columns={"Value": "Previous Year Value"}
+    )
+
+    df = df.merge(
+        previous_year,
+        on="Date",
+        how="left"
+    )
+
+    # Calculate year-over-year inflation
+    df["YoY Inflation (%)"] = (
+        (df["Value"] / df["Previous Year Value"]) - 1
+    ) * 100
 
     return df
 
@@ -1069,6 +1119,493 @@ def calculate_fundamental_score():
 
     if value is None:
         return "Neutral"
+def calculate_scorecard_economic_data():
+
+    results = []
+
+    indicators = [
+
+        # JOBS MARKET
+        ("Jobs Market Bias", "Nonfarm Payrolls (Monthly Change)", "payrolls", "change"),
+        ("Jobs Market Bias", "ADP Private Payrolls (Monthly Change)", "adp_payrolls", "change"),
+        ("Jobs Market Bias", "JOLTS Job Openings", "jolts_openings", "latest"),
+        ("Jobs Market Bias", "Unemployment Rate", "unemployment", "latest"),
+        ("Jobs Market Bias", "Initial Jobless Claims", "jobless_claims", "latest"),
+        ("Jobs Market Bias", "Continuing Jobless Claims", "continuing_claims", "latest"),
+        ("Jobs Market Bias", "JOLTS Quits Rate", "jolts_quits", "latest"),
+        ("Jobs Market Bias", "Average Hourly Earnings (YoY)", "hourly_earnings", "yoy"),
+        ("Jobs Market Bias", "Labour Force Participation Rate", "participation", "latest"),
+
+        # INFLATION
+        ("Inflation Bias", "Headline CPI (YoY)", "cpi", "yoy"),
+        ("Inflation Bias", "Core CPI (YoY)", "core_cpi", "yoy"),
+        ("Inflation Bias", "Headline PCE (YoY)", "pce", "yoy"),
+        ("Inflation Bias", "Core PCE (YoY)", "core_pce", "yoy"),
+        ("Inflation Bias", "PPI Final Demand (YoY)", "ppi", "yoy"),
+
+        # ECONOMIC ACTIVITY
+        ("Economic Bias", "GDP Growth (QoQ, Annualized)", "gdp_growth", "latest"),
+        ("Economic Bias", "Retail Sales (MoM)", "nominal_retail_sales", "mom"),
+        ("Economic Bias", "Industrial Production (MoM)", "industrial", "mom"),
+        ("Economic Bias", "University of Michigan Consumer Sentiment", "consumer_sentiment", "latest"),
+
+    ]
+
+    for category, name, key, calculation in indicators:
+
+        series_id = SERIES[key][0]
+
+        df = fred_historical(series_id, years=5)
+
+        if df.empty:
+
+            results.append({
+                "Category": category,
+                "Indicator": name,
+                "Latest Value": None,
+                "Observation Date": "Unavailable",
+                "Status": "No historical data available"
+            })
+
+            continue
+
+        df = df.sort_values("Date").copy()
+
+        if calculation == "change":
+
+            df["Calculated"] = df["Value"].diff()
+
+        elif calculation == "yoy":
+
+            df["Calculated"] = (
+                df["Value"].pct_change(periods=12) * 100
+            )
+
+        elif calculation == "mom":
+
+            df["Calculated"] = (
+                df["Value"].pct_change(periods=1) * 100
+            )
+
+        else:
+
+            df["Calculated"] = df["Value"]
+
+        valid = df.dropna(subset=["Calculated"])
+
+        if valid.empty:
+
+            results.append({
+                "Category": category,
+                "Indicator": name,
+                "Latest Value": None,
+                "Observation Date": "Unavailable",
+                "Status": "Insufficient historical observations"
+            })
+
+            continue
+
+        latest = valid.iloc[-1]
+
+        latest_value = float(latest["Calculated"])
+
+        if key == "adp_payrolls":
+            latest_value = latest_value / 1000
+
+        results.append({
+            "Category": category,
+            "Indicator": name,
+            "Latest Value": round(latest_value, 3),
+            "Observation Date": latest["Date"].strftime("%Y-%m-%d"),
+            "Status": "Available"
+        })
+
+       # PMI DATA - OFFICIAL ISM INTEGRATION STILL REQUIRED
+
+    results.extend([
+
+        {
+            "Category": "Economic Bias",
+            "Indicator": "ISM Manufacturing PMI",
+            "Latest Value": None,
+            "Observation Date": "Unavailable",
+            "Status": "Official ISM data feed not connected"
+        },
+
+        {
+            "Category": "Economic Bias",
+            "Indicator": "ISM Services PMI",
+            "Latest Value": None,
+            "Observation Date": "Unavailable",
+            "Status": "Official ISM data feed not connected"
+        }
+
+    ])
+
+    return pd.DataFrame(results)
+
+def calculate_five_category_scorecard(
+    economic_data,
+    asset=None,
+    cot_result=None,
+    technical_result=None
+):
+    """
+    Build the five independent Asset Scorecard categories.
+
+    Scores are provisional macro/technical assessments.
+    Missing data is excluded, never treated as neutral.
+    """
+
+    results = []
+
+    def calculate_average(signals):
+
+        available = [
+            score for score in signals
+            if score is not None
+        ]
+
+        if not available:
+            return None
+
+        return round(sum(available) / len(available), 1)
+
+    def classify_score(score):
+
+        if score is None:
+            return "Unavailable"
+
+        if score >= 60:
+            return "Bullish"
+
+        if score <= 40:
+            return "Bearish"
+
+        return "Neutral"
+
+    def add_category(name, signals, total):
+
+        available = len([
+            signal for signal in signals
+            if signal is not None
+        ])
+
+        score = calculate_average(signals)
+
+        if name in [
+            "Jobs Market Bias",
+            "Inflation Bias",
+            "Economic Bias"
+        ]:
+            score = adjust_macro_score(score, name)
+
+        results.append({
+            "Category": name,
+            "Score": score,
+            "Bias": classify_score(score),
+            "Coverage": f"{available}/{total}",
+            "Available Indicators": available,
+            "Total Indicators": total
+        })
+
+      
+
+    # ----------------------------------
+    # ECONOMIC DATA
+    # ----------------------------------
+
+    if economic_data is None:
+        economic_data = pd.DataFrame()
+
+    def get_value(indicator):
+
+        if economic_data.empty:
+            return None
+
+        row = economic_data[
+            economic_data["Indicator"] == indicator
+        ]
+
+        if row.empty:
+            return None
+
+        value = row.iloc[0]["Latest Value"]
+
+        if pd.isna(value):
+            return None
+
+        return float(value)
+
+    def higher_is_stronger(value, weak, strong):
+
+        if value is None:
+            return None
+
+        return max(
+            0,
+            min(
+                100,
+                50 + ((value - weak) / (strong - weak)) * 25
+            )
+        )
+
+    def lower_is_stronger(value, strong, weak):
+
+        if value is None:
+            return None
+
+        return max(
+            0,
+            min(
+                100,
+                50 + ((strong - value) / (weak - strong)) * 25
+            )
+        )
+    # ----------------------------------
+    # ASSET-SPECIFIC MACRO INTERPRETATION
+    # ----------------------------------
+
+    def adjust_macro_score(score, category):
+
+        if score is None or asset is None:
+            return score
+
+        usd_strength_assets = [
+            "DXY", "USDJPY", "USDCHF", "USDCAD"
+        ]
+
+        usd_weakness_assets = [
+            "EURUSD", "GBPUSD", "AUDUSD", "NZDUSD",
+            "XAUUSD", "XAGUSD"
+        ]
+
+        equity_indices = [
+            "US30", "NAS100", "SPX500"
+        ]
+
+        if asset in usd_strength_assets:
+            return score
+
+        if asset in usd_weakness_assets:
+            return round(100 - score, 1)
+
+        if asset in equity_indices:
+
+            if category == "Jobs Market Bias":
+                return round(50 + ((score - 50) * 0.35), 1)
+
+            if category == "Inflation Bias":
+                return round(100 - score, 1)
+
+            return score
+
+        if asset == "BTCUSD":
+
+            if category == "Jobs Market Bias":
+                return round(50 + ((score - 50) * 0.20), 1)
+
+            if category == "Inflation Bias":
+                return round(100 - score, 1)
+
+            return score
+
+        return score
+
+     # ----------------------------------
+    # 1. JOBS MARKET BIAS
+    # ----------------------------------
+
+    jobs_signals = [
+
+        # NONFARM PAYROLLS
+        higher_is_stronger(
+            get_value("Nonfarm Payrolls (Monthly Change)"),
+            50, 200
+        ),
+
+        # ADP PRIVATE PAYROLLS
+        higher_is_stronger(
+            get_value("ADP Private Payrolls (Monthly Change)"),
+            25, 150
+        ),
+
+        # JOLTS JOB OPENINGS
+        higher_is_stronger(
+            get_value("JOLTS Job Openings"),
+            6000, 9000
+        ),
+
+        # UNEMPLOYMENT RATE
+        lower_is_stronger(
+            get_value("Unemployment Rate"),
+            3.5, 6.0
+        ),
+
+        # INITIAL JOBLESS CLAIMS
+        lower_is_stronger(
+            get_value("Initial Jobless Claims"),
+            150000, 350000
+        ),
+
+        # CONTINUING JOBLESS CLAIMS
+        lower_is_stronger(
+            get_value("Continuing Jobless Claims"),
+            1500000, 2500000
+        ),
+
+        # JOLTS QUITS RATE
+        higher_is_stronger(
+            get_value("JOLTS Quits Rate"),
+            1.5, 3.0
+        ),
+
+        # WAGE GROWTH
+        higher_is_stronger(
+            get_value("Average Hourly Earnings (YoY)"),
+            2.5, 5.0
+        ),
+
+        # LABOUR FORCE PARTICIPATION
+        higher_is_stronger(
+            get_value("Labour Force Participation Rate"),
+            61.0, 64.0
+        )
+
+    ]
+
+    add_category(
+        "Jobs Market Bias",
+        jobs_signals,
+        9
+    )
+
+    # ----------------------------------
+    # 2. INFLATION BIAS
+    # Higher inflation = greater
+    # potential monetary tightening pressure.
+    # ----------------------------------
+
+    inflation_signals = [
+
+        higher_is_stronger(
+            get_value("Headline CPI (YoY)"),
+            1.5, 4.0
+        ),
+
+        higher_is_stronger(
+            get_value("Core CPI (YoY)"),
+            1.5, 4.0
+        ),
+
+        higher_is_stronger(
+            get_value("Headline PCE (YoY)"),
+            1.5, 4.0
+        ),
+
+        higher_is_stronger(
+            get_value("Core PCE (YoY)"),
+            1.5, 4.0
+        ),
+
+        higher_is_stronger(
+            get_value("PPI Final Demand (YoY)"),
+            1.5, 6.0
+        )
+
+    ]
+
+    add_category(
+        "Inflation Bias",
+        inflation_signals,
+        5
+    )
+
+    # ----------------------------------
+    # 3. ECONOMIC BIAS
+    # ----------------------------------
+
+    economic_signals = [
+
+        higher_is_stronger(
+            get_value("GDP Growth (QoQ, Annualized)"),
+            0, 4
+        ),
+
+        higher_is_stronger(
+            get_value("Retail Sales (MoM)"),
+            -1, 1
+        ),
+
+        higher_is_stronger(
+            get_value("Industrial Production (MoM)"),
+            -1, 1
+        ),
+
+        higher_is_stronger(
+            get_value("University of Michigan Consumer Sentiment"),
+            40, 80
+        ),
+
+        higher_is_stronger(
+            get_value("ISM Manufacturing PMI"),
+            45, 55
+        ),
+
+        higher_is_stronger(
+            get_value("ISM Services PMI"),
+            45, 55
+        )
+
+    ]
+
+    add_category(
+        "Economic Bias",
+        economic_signals,
+        6
+    )
+
+    # ----------------------------------
+    # 4. INSTITUTIONAL ACTIVITY BIAS
+    # ----------------------------------
+
+    cot_score = None
+
+    if cot_result is not None:
+
+        cot_index = cot_result.get("COT Index")
+
+        if cot_index is not None and pd.notna(cot_index):
+            cot_score = float(cot_index)
+
+    add_category(
+        "Institutional Activity Bias",
+        [cot_score],
+        1
+    )
+
+    # ----------------------------------
+    # 5. TECHNICAL BIAS
+    # ----------------------------------
+
+    technical_score = None
+
+    if technical_result is not None:
+
+        if isinstance(technical_result, dict):
+
+            value = technical_result.get("score")
+
+            if value is not None:
+                technical_score = float(value)
+
+    add_category(
+        "Technical Bias",
+        [technical_score],
+        1
+    )
+
+    return pd.DataFrame(results)
 def classify_fundamental_indicator(indicator, value, asset):
     rules = {
 
@@ -1588,57 +2125,140 @@ def load_cot_market_data(dataset_id, market_keyword):
                 )
 
     return pd.DataFrame()
+@st.cache_data(ttl=3600)
+def load_tff_market_data(market_keyword):
+
+    url = (
+        "https://publicreporting.cftc.gov/resource/"
+        "gpe5-46if.json"
+    )
+
+    params = {
+        "$where": (
+            f"upper(market_and_exchange_names) "
+            f"like '%{market_keyword.upper()}%'"
+        ),
+        "$order": "report_date_as_yyyy_mm_dd DESC",
+        "$limit": 100
+    }
+
+    headers = {
+        "User-Agent": "JN-Capital-Research/1.0"
+    }
+
+    for attempt in range(3):
+
+        try:
+
+            response = requests.get(
+                url,
+                params=params,
+                headers=headers,
+                timeout=60
+            )
+
+            response.raise_for_status()
+
+            data = response.json()
+
+            if not data:
+                return pd.DataFrame()
+
+            return pd.DataFrame(data)
+
+        except requests.exceptions.RequestException:
+
+            if attempt == 2:
+                st.warning(
+                    "CFTC Financial Futures data is temporarily unavailable."
+                )
+
+    return pd.DataFrame()
 
 def calculate_cot_positioning(data):
 
-    if data.empty:
+    if data is None or data.empty:
         return None
 
     df = data.copy()
-    if "market_and_exchange_names" in df.columns:
 
-        df["open_interest_all"] = pd.to_numeric(
-            df["open_interest_all"], errors="coerce"
-        )
+    # -----------------------------------------
+    # IDENTIFY CFTC POSITIONING CATEGORY
+    # -----------------------------------------
 
-        latest_date = df["report_date_as_yyyy_mm_dd"].max()
+    if "lev_money_positions_long" in df.columns:
 
-        latest_rows = df[
-            df["report_date_as_yyyy_mm_dd"] == latest_date
-        ]
+        long_column = "lev_money_positions_long"
+        short_column = "lev_money_positions_short"
+        positioning_group = "Leveraged Funds"
 
-        if not latest_rows.empty:
+    elif "m_money_positions_long_all" in df.columns:
 
-            main_market = (
-                latest_rows.groupby("market_and_exchange_names")[
-                    "open_interest_all"
-                ].max().idxmax()
-            )
+        long_column = "m_money_positions_long_all"
+        short_column = "m_money_positions_short_all"
+        positioning_group = "Managed Money"
 
-            df = df[
-                df["market_and_exchange_names"] == main_market
-            ].copy()
+    else:
+        return None
 
-    numeric_columns = [
-        "m_money_positions_long_all",
-        "m_money_positions_short_all"
+    # -----------------------------------------
+    # IDENTIFY MAIN CONTRACT
+    # -----------------------------------------
+
+    df["open_interest_all"] = pd.to_numeric(
+        df["open_interest_all"],
+        errors="coerce"
+    )
+
+    latest_date = df["report_date_as_yyyy_mm_dd"].max()
+
+    latest_rows = df[
+        df["report_date_as_yyyy_mm_dd"] == latest_date
     ]
 
-    for column in numeric_columns:
-        df[column] = pd.to_numeric(
-            df[column], errors="coerce"
-        )
+    if latest_rows.empty:
+        return None
+
+    main_market = (
+        latest_rows.groupby("market_and_exchange_names")[
+            "open_interest_all"
+        ].max().idxmax()
+    )
+
+    df = df[
+        df["market_and_exchange_names"] == main_market
+    ].copy()
+
+    # -----------------------------------------
+    # CALCULATE INSTITUTIONAL POSITIONS
+    # -----------------------------------------
+
+    df[long_column] = pd.to_numeric(
+        df[long_column],
+        errors="coerce"
+    )
+
+    df[short_column] = pd.to_numeric(
+        df[short_column],
+        errors="coerce"
+    )
 
     df["Net Position"] = (
-        df["m_money_positions_long_all"]
-        - df["m_money_positions_short_all"]
+        df[long_column] - df[short_column]
     )
 
     df["Report Date"] = pd.to_datetime(
         df["report_date_as_yyyy_mm_dd"]
     )
 
+    df = df.dropna(
+        subset=["Report Date", "Net Position"]
+    )
+
     df = df.sort_values("Report Date")
+
+    if df.empty:
+        return None
 
     latest = df.iloc[-1]
 
@@ -1648,6 +2268,10 @@ def calculate_cot_positioning(data):
         net_position - df.iloc[-2]["Net Position"]
         if len(df) >= 2 else None
     )
+
+    # -----------------------------------------
+    # 52-WEEK POSITIONING INDEX
+    # -----------------------------------------
 
     history = df["Net Position"].tail(52)
 
@@ -1673,20 +2297,77 @@ def calculate_cot_positioning(data):
     else:
         bias = "Neutral"
 
+    # -----------------------------------------
+    # ASSET MANAGER POSITIONING
+    # -----------------------------------------
+
+    asset_manager_net = None
+
+    if (
+        "asset_mgr_positions_long" in df.columns
+        and "asset_mgr_positions_short" in df.columns
+    ):
+
+        asset_manager_long = pd.to_numeric(
+            latest["asset_mgr_positions_long"],
+            errors="coerce"
+        )
+
+        asset_manager_short = pd.to_numeric(
+            latest["asset_mgr_positions_short"],
+            errors="coerce"
+        )
+
+        if pd.notna(asset_manager_long) and pd.notna(asset_manager_short):
+
+            asset_manager_net = int(
+                asset_manager_long - asset_manager_short
+            )
+
+    institutional_long = int(latest[long_column])
+    institutional_short = int(latest[short_column])
+
     return {
+
         "Report Date": latest["Report Date"].strftime("%d %b %Y"),
-        "Managed Money Long": int(latest["m_money_positions_long_all"]),
-        "Managed Money Short": int(latest["m_money_positions_short_all"]),
+
+        "Positioning Group": positioning_group,
+
+        "Institutional Long": institutional_long,
+
+        "Institutional Short": institutional_short,
+
+        "Institutional Net": int(net_position),
+
+        "Asset Manager Net": asset_manager_net,
+
+        # Preserve existing fields for compatibility
+        "Managed Money Long": (
+            institutional_long
+            if positioning_group == "Managed Money"
+            else None
+        ),
+
+        "Managed Money Short": (
+            institutional_short
+            if positioning_group == "Managed Money"
+            else None
+        ),
+
         "Net Position": int(net_position),
+
         "Weekly Change": (
             int(weekly_change)
             if weekly_change is not None else None
         ),
+
         "COT Index": (
             round(cot_index, 1)
             if cot_index is not None else None
         ),
+
         "Institutional Bias": bias,
+
         "History": df[["Report Date", "Net Position"]].copy()
     }
 
@@ -2283,7 +2964,7 @@ def calculate_multi_timeframe_analysis(symbol="XAUUSD"):
 
     results = {}
 
-    for name, settings in timeframes.items():
+    def analyse_timeframe(settings):
 
         df = load_biquote_ohlc(
             symbol,
@@ -2293,9 +2974,17 @@ def calculate_multi_timeframe_analysis(symbol="XAUUSD"):
 
         indicators = calculate_technical_indicators(df)
 
-        result = calculate_timeframe_score(indicators)
+        return calculate_timeframe_score(indicators)
 
-        results[name] = result
+    with ThreadPoolExecutor(max_workers=3) as executor:
+
+        futures = {
+            name: executor.submit(analyse_timeframe, settings)
+            for name, settings in timeframes.items()
+        }
+
+        for name, future in futures.items():
+            results[name] = future.result()
 
     # --------------------------------------
     # CHECK DATA AVAILABILITY

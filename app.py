@@ -14,7 +14,11 @@ from modules.data import (
     calculate_fundamental_score,
     classify_fundamental_indicator,
     calculate_fed_policy_bias,
-        load_cot_market_data,
+    calculate_scorecard_economic_data,
+        calculate_five_category_scorecard,
+    calculate_multi_timeframe_analysis,
+    load_cot_market_data,
+        load_tff_market_data,
     calculate_cot_positioning,
     load_fed_policy_history,
     load_fomc_statement_history,
@@ -661,8 +665,10 @@ elif page == "Asset Scorecard":
     asset = st.selectbox(
         "Choose an asset",
         [
-            "XAUUSD",
-            "XAGUSD",
+            # US Dollar Index
+            "DXY",
+
+            # Major Forex Pairs
             "EURUSD",
             "GBPUSD",
             "USDJPY",
@@ -670,68 +676,323 @@ elif page == "Asset Scorecard":
             "USDCAD",
             "AUDUSD",
             "NZDUSD",
+
+            # Minor Forex Pairs
+            "EURGBP",
+            "EURJPY",
+            "EURCHF",
+            "GBPJPY",
+            "GBPCHF",
+            "GBPCAD",
+            "GBPAUD",
+            "GBPNZD",
+            "EURAUD",
+            "EURCAD",
+            "EURNZD",
+            "AUDJPY",
+            "AUDNZD",
+            "AUDCAD",
+            "NZDJPY",
+            "NZDCAD",
+            "CADJPY",
+            "CHFJPY",
+
+            # Precious Metals
+            "XAUUSD",
+            "XAGUSD",
+
+            # US Indices
             "US30",
             "NAS100",
             "SPX500",
+
+            # Cryptocurrency
             "BTCUSD"
         ]
     )
+    # -----------------------------------------
+    # SHARED TECHNICAL ANALYSIS
+    # -----------------------------------------
 
-    st.markdown(f"### Analysis: {asset}")
+    technical_result = calculate_multi_timeframe_analysis(
+        symbol=asset
+    )
+          # -----------------------------------------
+    # JN CAPITAL FIVE-CATEGORY ASSET SCORECARD
+    # -----------------------------------------
+
+    st.subheader("JN CAPITAL FIVE-CATEGORY ASSET SCORECARD")
+
+    economic_scorecard_data = calculate_scorecard_economic_data()
+
+    # -----------------------------------------
+    # INSTITUTIONAL POSITIONING - CFTC
+    # -----------------------------------------
+
+    cot_result = None
+
+    # Gold and Silver use the Disaggregated COT report.
+    if asset in ["XAUUSD", "XAGUSD"]:
+
+        cot_keyword = "GOLD" if asset == "XAUUSD" else "SILVER"
+
+        cot_data = load_cot_market_data(
+            "72hh-3qpy",
+            cot_keyword
+        )
+
+        cot_result = calculate_cot_positioning(cot_data)
+
+    else:
+
+        tff_markets = {
+            "EURUSD": "EURO FX",
+            "GBPUSD": "BRITISH POUND",
+            "USDJPY": "JAPANESE YEN",
+            "AUDUSD": "AUSTRALIAN DOLLAR",
+            "NZDUSD": "NEW ZEALAND DOLLAR",
+            "USDCAD": "CANADIAN DOLLAR",
+            "USDCHF": "SWISS FRANC",
+            "DXY": "U.S. DOLLAR INDEX",
+            "US30": "DJIA",
+            "NAS100": "NASDAQ-100",
+            "SPX500": "S&P 500"
+        }
+
+        cot_keyword = tff_markets.get(asset)
+
+        if cot_keyword:
+
+            tff_data = load_tff_market_data(cot_keyword)
+
+            cot_result = calculate_cot_positioning(tff_data)
+
+    category_scores = calculate_five_category_scorecard(
+        economic_scorecard_data,
+        asset=asset,
+        cot_result=cot_result,
+        technical_result=technical_result
+    )
+
+    st.caption(
+        "Five independent analytical categories. "
+        "Scores are preliminary directional assessments, "
+        "not guaranteed market predictions."
+    )
+
+    score_columns = st.columns(5)
+
+    for column, (_, row) in zip(
+        score_columns,
+        category_scores.iterrows()
+    ):
+        with column:
+
+            score = row["Score"]
+
+            if score is None or pd.isna(score):
+                st.metric(
+                    row["Category"],
+                    "Unavailable"
+                )
+            else:
+                st.metric(
+                    row["Category"],
+                    f"{score:.1f}/100",
+                    row["Bias"]
+                )
+
+            st.caption(
+                f"Coverage: {row['Coverage']}"
+            )
+
+       # -----------------------------------------
+    # INDIVIDUAL MACRO INDICATORS
+    # -----------------------------------------
+
+    st.markdown("### MACROECONOMIC INDICATOR BREAKDOWN")
+
+    indicator_groups = {
+        "JOBS MARKET BIAS": [
+            "Nonfarm Payrolls (Monthly Change)",
+            "ADP Private Payrolls (Monthly Change)",
+            "JOLTS Job Openings",
+            "Unemployment Rate",
+            "Initial Jobless Claims",
+            "Continuing Jobless Claims",
+            "JOLTS Quits Rate",
+            "Average Hourly Earnings (YoY)",
+            "Labour Force Participation Rate"
+        ],
+
+        "INFLATION BIAS": [
+            "Headline CPI (YoY)",
+            "Core CPI (YoY)",
+            "Headline PCE (YoY)",
+            "Core PCE (YoY)",
+            "PPI Final Demand (YoY)"
+        ],
+
+        "ECONOMIC BIAS": [
+            "GDP Growth (QoQ, Annualized)",
+            "ISM Manufacturing PMI",
+            "ISM Services PMI",
+            "Retail Sales (MoM)",
+            "University of Michigan Consumer Sentiment",
+            "Industrial Production (MoM)"
+        ]
+    }
+
+    for group_name, indicators in indicator_groups.items():
+
+        st.markdown(f"#### {group_name}")
+
+        if (
+            economic_scorecard_data is not None
+            and not economic_scorecard_data.empty
+        ):
+
+            group_data = economic_scorecard_data[
+                economic_scorecard_data["Indicator"].isin(indicators)
+            ].copy()
+
+            group_data["Asset"] = asset
+
+            group_data = group_data[
+                [
+                    "Asset",
+                    "Indicator",
+                    "Latest Value",
+                    "Observation Date",
+                    "Status"
+                ]
+            ]
+
+            st.dataframe(
+                group_data,
+                hide_index=True,
+                width="stretch"
+            )
+
+        else:
+            st.warning("Economic indicator data is unavailable.")
+
+    # -----------------------------------------
+    # INSTITUTIONAL ACTIVITY
+    # -----------------------------------------
+
+    st.markdown("#### INSTITUTIONAL ACTIVITY BIAS")
+
+    if cot_result is not None:
+
+        cot_display = pd.DataFrame([{
+            "Report Date": cot_result.get("Report Date"),
+            "Managed Money Long": cot_result.get("Managed Money Long"),
+            "Managed Money Short": cot_result.get("Managed Money Short"),
+            "Net Position": cot_result.get("Net Position"),
+            "Weekly Change": cot_result.get("Weekly Change"),
+            "COT Index": cot_result.get("COT Index"),
+            "Institutional Bias": cot_result.get("Institutional Bias")
+        }])
+
+        st.dataframe(
+            cot_display,
+            hide_index=True,
+            width="stretch"
+        )
+
+    else:
+        st.info(
+            "COT positioning is currently available through this "
+            "scorecard only for Gold and Silver."
+        )
+
+    # -----------------------------------------
+    # TECHNICAL BIAS
+    # -----------------------------------------
+
+    st.markdown("#### TECHNICAL BIAS")
+
+    if technical_result is not None:
+
+        st.write(
+            f"Technical Score: "
+            f"{technical_result.get('score', 'Unavailable')}"
+        )
+
+        st.write(
+            f"Technical Bias: "
+            f"{technical_result.get('bias', 'Unavailable')}"
+        )
+
+        st.write(
+            f"Timeframe Alignment: "
+            f"{technical_result.get('alignment', 'Unavailable')}"
+        )
+
+    else:
+        st.warning("Technical analysis is currently unavailable.")
+    st.markdown("---")
+       # -----------------------------------------
+      # -----------------------------------------
+    # FUNDAMENTAL ECONOMIC INDICATORS
+    # -----------------------------------------
 
     st.subheader("Fundamental Economic Indicators")
 
     fundamental_data = calculate_fundamental_score()
 
-    fundamental_data["Fundamental Bias"] = fundamental_data.apply(
-        lambda row: classify_fundamental_indicator(
-            row["Indicator"],
-            row["Latest Value"],
-            "USD" if asset not in ["XAUUSD", "XAGUSD"] else "XAUUSD"
-        ),
-        axis=1
-    )
+    if fundamental_data is not None and not fundamental_data.empty:
 
-    def color_fundamental_bias(value):
+        # Remove individual Treasury yield rows from the display
+        fundamental_data = fundamental_data[
+            ~fundamental_data["Indicator"].isin([
+                "10-Year Treasury Yield",
+                "2-Year Treasury Yield"
+            ])
+        ].copy()
 
-        if value == "Bullish":
-            return "background-color: #198754; color: white"
+        fundamental_data["Fundamental Bias"] = fundamental_data.apply(
+            lambda row: classify_fundamental_indicator(
+                row["Indicator"],
+                row["Latest Value"],
+                "XAUUSD" if asset == "XAUUSD" else "USD"
+            ) if pd.notna(row["Latest Value"]) else "Neutral",
+            axis=1
+        )
 
-        elif value == "Bearish":
-            return "background-color: #dc3545; color: white"
+        fundamental_data.insert(0, "Asset", asset)
 
-        else:
-            return "background-color: #0d6efd; color: white"
+        def color_fundamental_bias(value):
 
+            if value == "Bullish":
+                return "background-color: #198754; color: white"
 
-    styled_fundamental_data = fundamental_data.style.map(
-        color_fundamental_bias,
-        subset=["Fundamental Bias"]
-    )
+            elif value == "Bearish":
+                return "background-color: #dc3545; color: white"
 
-    st.dataframe(
-        styled_fundamental_data,
-        hide_index=True,
-        width="stretch"
-    )
+            else:
+                return "background-color: #0d6efd; color: white"
+
+        styled_fundamental_data = fundamental_data.style.map(
+            color_fundamental_bias,
+            subset=["Fundamental Bias"]
+        )
+
+        st.dataframe(
+            styled_fundamental_data,
+            hide_index=True,
+            width="stretch"
+        )
+
+    else:
+        st.warning("Fundamental economic data is currently unavailable.")
+
     st.markdown("---")
 
-    st.subheader("Federal Reserve Policy Bias")
-
-    policy_asset = (
-        "XAUUSD" if asset == "XAUUSD" else "USD"
-    )
-
-    fed_bias = calculate_fed_policy_bias(policy_asset)
-
-    st.metric(
-        "Latest Fed Policy Influence",
-        fed_bias
-    )
-    st.markdown("---")
+    # -----------------------------------------
     # JN CAPITAL ASSETMETER
-
-    st.markdown("---")
+    # -----------------------------------------
 
     st.subheader("JN CAPITAL ASSETMETER")
 
@@ -740,7 +1001,6 @@ elif page == "Asset Scorecard":
     )
 
     st.markdown("---")
-
        # -----------------------------------------
 
     # -----------------------------------------
@@ -748,25 +1008,49 @@ elif page == "Asset Scorecard":
     # JN CAPITAL MULTI-TIMEFRAME ANALYSIS
     # -----------------------------------------
 
-    from modules.data import calculate_multi_timeframe_analysis
 
-    technical_result = calculate_multi_timeframe_analysis(
-        symbol=asset
-    )
 
     # -----------------------------------------
     # ASSETMETER COMPONENTS
     # -----------------------------------------
 
+    technical_meter = None
     assetmeter_components = st.columns(3)
 
     with assetmeter_components[0]:
 
-        fundamental_meter = st.slider(
-            "Macroeconomics",
-            0, 100, 50,
-            key="am_macro"
+        macro_scores = category_scores[
+            category_scores["Category"].isin([
+                "Jobs Market Bias",
+                "Inflation Bias",
+                "Economic Bias"
+            ])
+        ]["Score"].dropna()
+
+        fundamental_meter = (
+            round(macro_scores.mean(), 1)
+            if not macro_scores.empty
+            else None
         )
+
+        if fundamental_meter is not None:
+
+            st.metric(
+                "Macroeconomics",
+                f"{fundamental_meter}/100"
+            )
+
+            st.caption(
+                "Automatically calculated from Jobs, Inflation "
+                "and Economic Bias"
+            )
+
+        else:
+
+            st.metric(
+                "Macroeconomics",
+                "Unavailable"
+            )
 
     with assetmeter_components[1]:
 
@@ -823,24 +1107,54 @@ elif page == "Asset Scorecard":
 
     with assetmeter_components[2]:
 
-        institutional_meter = st.slider(
-            "Institutional Positioning",
-            0, 100, 50,
-            key="am_institutional"
+        institutional_scores = category_scores[
+            category_scores["Category"] == "Institutional Activity Bias"
+        ]["Score"].dropna()
+
+        institutional_meter = (
+            round(float(institutional_scores.iloc[0]), 1)
+            if not institutional_scores.empty
+            else None
         )
+
+        if institutional_meter is not None:
+
+            st.metric(
+                "Institutional Positioning",
+                f"{institutional_meter}/100"
+            )
+
+            st.caption(
+                "Automatically calculated from COT positioning"
+            )
+
+        else:
+
+            st.metric(
+                "Institutional Positioning",
+                "Unavailable"
+            )
 
     # -----------------------------------------
     # OVERALL ASSETMETER CALCULATION
     # -----------------------------------------
 
-    if technical_meter is not None:
+    assetmeter_components_available = [
+        score for score in [
+            fundamental_meter,
+            technical_meter,
+            institutional_meter
+        ]
+        if score is not None and not pd.isna(score)
+    ]
 
-        assetmeter_score = int(
-            (
-                fundamental_meter
-                + technical_meter
-                + institutional_meter
-            ) / 3
+    assetmeter_score = None
+
+    if assetmeter_components_available:
+
+        assetmeter_score = round(
+            sum(assetmeter_components_available)
+            / len(assetmeter_components_available)
         )
 
         if assetmeter_score >= 80:
@@ -867,127 +1181,89 @@ elif page == "Asset Scorecard":
             f"{assetmeter_score}/100"
         )
 
-    else:
-
-        st.warning(
-            "Assetmeter score unavailable because technical data "
-            "could not be retrieved."
-        )
-    # -----------------------------------------
-    # OVERALL ASSETMETER CALCULATION
-    # -----------------------------------------
-
-    if technical_meter is not None:
-
-        assetmeter_score = int(
-            (
-                fundamental_meter
-                + technical_meter
-                + institutional_meter
-            ) / 3
-        )
-
-        if assetmeter_score >= 80:
-            assetmeter_bias = "VERY BULLISH"
-
-        elif assetmeter_score >= 60:
-            assetmeter_bias = "BULLISH"
-
-        elif assetmeter_score >= 41:
-            assetmeter_bias = "NEUTRAL"
-
-        elif assetmeter_score >= 21:
-            assetmeter_bias = "BEARISH"
-
-        else:
-            assetmeter_bias = "VERY BEARISH"
-
-        st.markdown(
-            f"### OVERALL MARKET BIAS: {assetmeter_bias}"
-        )
-
-        st.metric(
-            "JN CAPITAL ASSETMETER SCORE",
-            f"{assetmeter_score}/100"
+        st.caption(
+            f"Components available: "
+            f"{len(assetmeter_components_available)}/3"
         )
 
     else:
 
         st.warning(
-            "Assetmeter score unavailable because technical market data "
-            "could not be retrieved. No substitute score has been assumed."
+            "AssetMeter score unavailable because all component "
+            "data is unavailable."
+        )
+    # ASSETMETER CIRCULAR GAUGE
+
+    if assetmeter_components_available:
+
+        gauge_color = (
+            "#16C784" if assetmeter_score >= 61
+            else "#D4AF37" if assetmeter_score >= 50
+            else "#EA3943"
         )
 
-        # ASSETMETER CIRCULAR GAUGE
+        circumference = 440
+        progress_value = assetmeter_score * 4.4
 
-    gauge_color = (
-        "#16C784" if assetmeter_score >= 61
-        else "#D4AF37" if assetmeter_score >= 50
-        else "#EA3943"
-    )
+        st.components.v1.html(
+            textwrap.dedent(
+                f"""
+            <div style="
+                display:flex;
+                justify-content:center;
+                padding:20px;
+            ">
+                <div style="position:relative;width:190px;height:190px;">
 
-    circumference = 440
-    progress_value = assetmeter_score * 4.4
+                    <svg width="190" height="190"
+                         viewBox="0 0 190 190">
 
-    st.components.v1.html(
-        textwrap.dedent(
-            f"""
-        <div style="
-            display:flex;
-            justify-content:center;
-            padding:20px;
-        ">
-            <div style="position:relative;width:190px;height:190px;">
+                        <circle
+                            cx="95" cy="95" r="70"
+                            stroke="#26364a"
+                            stroke-width="13"
+                            fill="none"
+                        />
 
-                <svg width="190" height="190"
-                     viewBox="0 0 190 190">
+                        <circle
+                            cx="95" cy="95" r="70"
+                            stroke="{gauge_color}"
+                            stroke-width="13"
+                            fill="none"
+                            stroke-linecap="round"
+                            stroke-dasharray="{progress_value} {circumference}"
+                            transform="rotate(-90 95 95)"
+                        />
 
-                    <circle
-                        cx="95" cy="95" r="70"
-                        stroke="#26364a"
-                        stroke-width="13"
-                        fill="none"
-                    />
-
-                    <circle
-                        cx="95" cy="95" r="70"
-                        stroke="{gauge_color}"
-                        stroke-width="13"
-                        fill="none"
-                        stroke-linecap="round"
-                        stroke-dasharray="{progress_value} {circumference}"
-                        transform="rotate(-90 95 95)"
-                    />
-
-                </svg>
-
-                <div style="
-                    position:absolute;
-                    top:50%;
-                    left:50%;
-                    transform:translate(-50%,-50%);
-                    text-align:center;
-                ">
-                    <div style="
-                        font-size:36px;
-                        font-weight:700;
-                        color:#ffffff;
-                    ">{assetmeter_score}</div>
+                    </svg>
 
                     <div style="
-                        font-size:12px;
-                        color:#aab8c9;
-                    ">/ 100</div>
+                        position:absolute;
+                        top:50%;
+                        left:50%;
+                        transform:translate(-50%,-50%);
+                        text-align:center;
+                    ">
+                        <div style="
+                            font-size:36px;
+                            font-weight:700;
+                            color:#ffffff;
+                        ">{assetmeter_score}</div>
+
+                        <div style="
+                            font-size:12px;
+                            color:#aab8c9;
+                        ">/ 100</div>
+                    </div>
                 </div>
             </div>
-        </div>
-                """),
-        height=220
-    )
+                    """),
+            height=220
+        )
 
-    st.caption(
-        "0 â€” VERY BEARISH | 50 â€” NEUTRAL | 100 â€” VERY BULLISH"
-    )
+        st.caption(
+            "0 — VERY BEARISH | 50 — NEUTRAL | 100 — VERY BULLISH"
+        )
 
     st.markdown("---")
     st.markdown("""
@@ -1022,200 +1298,132 @@ elif page == "Asset Scorecard":
 """, unsafe_allow_html=True)
 
     st.caption(
-        "CFTC â€¢ COMMITMENT OF TRADERS â€¢ MANAGED MONEY"
+        "CFTC | COMMITMENT OF TRADERS | INSTITUTIONAL POSITIONING"
     )
 
-    if asset in ["XAUUSD", "XAGUSD"]:
+    # Reuse cot_result calculated earlier in the AssetMeter section.
+    if cot_result:
 
-        cot_keyword = "GOLD" if asset == "XAUUSD" else "SILVER"
-
-        cot_data = load_cot_market_data(
-            "72hh-3qpy",
-            cot_keyword
+        positioning_group = cot_result.get(
+            "Positioning Group",
+            "Institutional"
         )
 
-        cot_result = calculate_cot_positioning(cot_data)
+        st.markdown(
+            f"### {asset} Futures Positioning"
+        )
 
-        if cot_result:
+        st.caption(
+            f"Positioning category: {positioning_group} | "
+            f"Reporting date: {cot_result['Report Date']}"
+        )
 
-            st.markdown(
-                f"### {cot_keyword} Futures Positioning"
+        institutional_long = cot_result.get("Institutional Long")
+        institutional_short = cot_result.get("Institutional Short")
+        net_position = cot_result.get("Net Position")
+        asset_manager_net = cot_result.get("Asset Manager Net")
+
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            st.metric(
+                f"{positioning_group} Long",
+                f"{institutional_long:,}"
+                if institutional_long is not None
+                else "Unavailable"
+            )
+
+        with col2:
+            st.metric(
+                f"{positioning_group} Short",
+                f"{institutional_short:,}"
+                if institutional_short is not None
+                else "Unavailable"
+            )
+
+        with col3:
+            st.metric(
+                "Net Position",
+                f"{net_position:+,}"
+                if net_position is not None
+                else "Unavailable"
+            )
+
+        st.markdown("---")
+
+        col4, col5, col6 = st.columns(3)
+
+        with col4:
+            weekly_change = cot_result.get("Weekly Change")
+
+            st.metric(
+                "Weekly Position Change",
+                f"{weekly_change:+,}"
+                if weekly_change is not None
+                else "Unavailable"
+            )
+
+        with col5:
+            cot_index = cot_result.get("COT Index")
+
+            st.metric(
+                "52-Week COT Index",
+                f"{cot_index:.1f}/100"
+                if cot_index is not None
+                else "Insufficient data"
+            )
+
+        with col6:
+            st.metric(
+                "Asset Manager Net",
+                f"{asset_manager_net:+,}"
+                if asset_manager_net is not None
+                else "Unavailable"
+            )
+
+        if cot_index is not None:
+
+            st.progress(
+                max(0.0, min(1.0, cot_index / 100))
             )
 
             st.caption(
-                f"Reporting date: {cot_result['Report Date']}"
+                f"POSITIONING STRENGTH: {cot_index:.1f}/100"
             )
 
-            col1, col2, col3 = st.columns(3)
+        bias = cot_result.get("Institutional Bias", "Unavailable")
 
-            with col1:
-                st.markdown(f"""
-                <div style="
-                    background: linear-gradient(145deg, #142337, #1c3048);
-                    border: 1px solid #286b55;
-                    border-radius: 12px;
-                    padding: 20px;
-                    min-height: 125px;
-                ">
-                    <div style="color:#aab8c9;font-size:13px;">
-                        MANAGED MONEY LONG
-                    </div>
-                    <div style="color:#20c997;font-size:29px;
-                                font-weight:700;margin-top:12px;">
-                        {cot_result['Managed Money Long']:,}
-                    </div>
-                    <div style="color:#20c997;font-size:11px;">
-                        LONG CONTRACTS
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
+        if bias == "Bullish":
+            st.success("INSTITUTIONAL POSITIONING: BULLISH")
 
-            with col2:
-                st.markdown(f"""
-                <div style="
-                    background: linear-gradient(145deg, #142337, #1c3048);
-                    border: 1px solid #853d48;
-                    border-radius: 12px;
-                    padding: 20px;
-                    min-height: 125px;
-                ">
-                    <div style="color:#aab8c9;font-size:13px;">
-                        MANAGED MONEY SHORT
-                    </div>
-                    <div style="color:#ff6474;font-size:29px;
-                                font-weight:700;margin-top:12px;">
-                        {cot_result['Managed Money Short']:,}
-                    </div>
-                    <div style="color:#ff6474;font-size:11px;">
-                        SHORT CONTRACTS
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
+        elif bias == "Bearish":
+            st.error("INSTITUTIONAL POSITIONING: BEARISH")
 
-            with col3:
-                net_position = cot_result['Net Position']
-
-                net_color = (
-                    "#20c997" if net_position > 0
-                    else "#ff6474" if net_position < 0
-                    else "#D4AF37"
-                )
-
-                st.markdown(f"""
-                <div style="
-                    background: linear-gradient(145deg, #142337, #1c3048);
-                    border: 1px solid {net_color};
-                    border-radius: 12px;
-                    padding: 20px;
-                    min-height: 125px;
-                ">
-                    <div style="color:#aab8c9;font-size:13px;">
-                        NET POSITION
-                    </div>
-                    <div style="color:{net_color};font-size:29px;
-                                font-weight:700;margin-top:12px;">
-                        {net_position:+,}
-                    </div>
-                    <div style="color:{net_color};font-size:11px;">
-                        NET CONTRACTS
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
-
-            with col2:
-                st.metric(
-                    "Managed Money Short",
-                    f"{cot_result['Managed Money Short']:,}"
-                )
-
-            with col3:
-                st.metric(
-                    "Net Position",
-                    f"{cot_result['Net Position']:+,}"
-                )
-
-            st.markdown("---")
-
-            col4, col5 = st.columns(2)
-
-            with col4:
-                st.metric(
-                    "Weekly Position Change",
-                    (
-                        f"{cot_result['Weekly Change']:+,}"
-                        if cot_result["Weekly Change"] is not None
-                        else "Unavailable"
-                    )
-                )
-
-            with col5:
-                st.metric(
-                    "52-Week COT Index",
-                    (
-                        f"{cot_result['COT Index']:.1f}/100"
-                        if cot_result["COT Index"] is not None
-                        else "Insufficient data"
-                    )
-                )
-
-            if cot_result["COT Index"] is not None:
-
-                cot_index = cot_result["COT Index"]
-
-                gauge_color = (
-                    "#ff6474" if cot_index <= 40
-                    else "#20c997" if cot_index >= 60
-                    else "#D4AF37"
-                )
-
-                st.progress(cot_index / 100)
-
-                st.caption(
-                    f"POSITIONING STRENGTH: {cot_index:.1f}/100"
-                )
-
-                st.caption(
-                    "0 â€” LOW        50 â€” MIDPOINT        100 â€” HIGH"
-                )
-
-            bias = cot_result["Institutional Bias"]
-
-            if bias == "Bullish":
-                st.success(
-                    "INSTITUTIONAL POSITIONING: BULLISH"
-                )
-
-            elif bias == "Bearish":
-                st.error(
-                    "INSTITUTIONAL POSITIONING: BEARISH"
-                )
-
-            else:
-                st.warning(
-                    f"INSTITUTIONAL POSITIONING: {bias.upper()}"
-                )
-
-            st.markdown("#### Historical Institutional Positioning")
-
-            history = cot_result["History"].set_index(
-                "Report Date"
+        else:
+            st.warning(
+                f"INSTITUTIONAL POSITIONING: {str(bias).upper()}"
             )
+
+        st.markdown("#### Historical Institutional Positioning")
+
+        history = cot_result.get("History")
+
+        if history is not None and not history.empty:
+
+            history_chart = history.set_index("Report Date")
 
             st.line_chart(
-                history,
+                history_chart,
                 height=300
             )
 
         else:
-            st.warning(
-                "No CFTC positioning data is currently available."
-            )
+            st.info("Historical positioning data is unavailable.")
 
     else:
-
-        st.info(
-            "CFTC positioning integration for this asset "
-            "will be added in the next development stage."
+        st.warning(
+            "No CFTC positioning data is currently available "
+            "for this asset."
         )
 
     st.caption(
@@ -1296,34 +1504,49 @@ elif page == "Inflation Dashboard":
 
             if not df.empty:
 
-                latest = df["YoY Inflation (%)"].iloc[-1]
+                latest = df.iloc[-1]
 
-                previous = (
-                    df["YoY Inflation (%)"].iloc[-2]
-                    if len(df) >= 2 else None
-                )
+                mom = latest["MoM Inflation (%)"]
+                yoy = latest["YoY Inflation (%)"]
 
-                delta = (
-                    latest - previous
-                    if previous is not None else None
-                )
+                st.markdown(f"**{name}**")
 
+                # Monthly inflation
                 st.metric(
-                    label=name,
-                    value=f"{latest:.2f}%",
-                    delta=(
-                        f"{delta:+.2f} percentage points"
-                        if delta is not None else None
+                    label="Monthly (MoM)",
+                    value=(
+                        f"{mom:+.2f}%"
+                        if pd.notna(mom)
+                        else "Unavailable"
                     )
                 )
 
-            else:
-
+                # Annual inflation
                 st.metric(
-                    label=name,
-                    value="Unavailable"
+                    label="Annual (YoY)",
+                    value=(
+                        f"{yoy:.2f}%"
+                        if pd.notna(yoy)
+                        else "Unavailable"
+                    )
                 )
 
+                if pd.isna(yoy):
+                    st.caption(
+                        "Official annual comparison unavailable."
+                    )
+
+            else:
+
+                st.markdown(f"**{name}**")
+                st.metric(
+                    label="Monthly (MoM)",
+                    value="Unavailable"
+                )
+                st.metric(
+                    label="Annual (YoY)",
+                    value="Unavailable"
+                )
     st.markdown("---")
 
     # =====================================================
@@ -1395,6 +1618,13 @@ elif page == "Inflation Dashboard":
         "with the preceding monthly reading."
     )
 
+    # Official publication dates for the latest October 2026 readings
+    inflation_release_dates = {
+        "Headline CPI": "10 Nov 2026",
+        "Core CPI": "10 Nov 2026",
+        "Headline PCE": "25 Nov 2026",
+        "Core PCE": "25 Nov 2026"
+    }
     comparison_rows = []
 
     for name, df in inflation_data.items():
@@ -1403,28 +1633,49 @@ elif page == "Inflation Dashboard":
 
             latest = df.iloc[-1]
 
-            previous = df.iloc[-2]
+            previous_valid = (
+                df.iloc[:-1]
+                .dropna(subset=["YoY Inflation (%)"])
+            )
+
+            current_value = latest["YoY Inflation (%)"]
+
+            previous_value = (
+                previous_valid.iloc[-1]["YoY Inflation (%)"]
+                if not previous_valid.empty else None
+            )
+
+            current_available = pd.notna(current_value)
 
             comparison_rows.append({
 
                 "Inflation Measure": name,
 
-                "Current": round(
-                    float(latest["YoY Inflation (%)"]), 2
+                "Current": (
+                    round(float(current_value), 2)
+                    if current_available else "Unavailable"
                 ),
 
-                "Previous": round(
-                    float(previous["YoY Inflation (%)"]), 2
+                "Previous": (
+                    round(float(previous_value), 2)
+                    if previous_value is not None else "Unavailable"
                 ),
 
-                "Current Date": str(latest["Date"]),
+                "Current Date": latest["Date"].strftime("%B %Y"),
 
-                "Previous Date": str(previous["Date"]),
+                "Latest Release Date": inflation_release_dates.get(
+                    name, "Not available"
+                ),
 
-                "Change": round(
-                    float(latest["YoY Inflation (%)"])
-                    - float(previous["YoY Inflation (%)"]),
-                    2
+                "Previous Date": (
+                    previous_valid.iloc[-1]["Date"].strftime("%B %Y")
+                    if not previous_valid.empty else "Unavailable"
+                ),
+
+                "Change": (
+                    round(float(current_value) - float(previous_value), 2)
+                    if current_available and previous_value is not None
+                    else "Unavailable"
                 )
 
             })
@@ -2676,7 +2927,13 @@ elif page == "Labour Market Dashboard":
     labour_indicators = {
         "Unemployment Rate": "UNRATE",
         "Nonfarm Payrolls": "PAYEMS",
-        "Initial Jobless Claims": "ICSA"
+        "Initial Jobless Claims": "ICSA",
+        "Continuing Jobless Claims": "CCSA",
+        "ADP Private Payroll Employment": "ADPMNUSNERSA",
+        "JOLTS Job Openings": "JTSJOL",
+        "JOLTS Quits Rate": "JTSQUR",
+        "Average Hourly Earnings": "CES0500000003",
+        "Labour Force Participation": "CIVPART"
     }
 
     labour_data = {}
@@ -2695,29 +2952,40 @@ elif page == "Labour Market Dashboard":
 
                 df = df.dropna()
 
-                df["3-Month Average"] = df["Value"].rolling(window=3).mean()
+                df["3-Month Average"] = (
+                    df["Value"].rolling(window=3).mean()
+                )
 
                 labour_data["Monthly Nonfarm Payroll Change"] = df
 
             else:
 
                 labour_data[name] = df
-    col1, col2, col3 = st.columns(3)
 
-    for col, (name, df) in zip(
-        [col1, col2, col3],
-        labour_data.items()
-    ):
+    # DISPLAY LATEST LABOUR MARKET INDICATORS
 
-        latest_value = df["Value"].iloc[-1]
-        latest_date = df["Date"].iloc[-1].strftime("%b %Y")
+    labour_items = list(labour_data.items())
 
-        with col:
-            st.metric(
-                label=name,
-                value=f"{latest_value:,.2f}",
-                help=f"Latest observation: {latest_date}"
-            )
+    for start in range(0, len(labour_items), 4):
+
+        indicator_columns = st.columns(4)
+
+        for col, (name, df) in zip(
+            indicator_columns,
+            labour_items[start:start + 4]
+        ):
+
+            latest_value = df["Value"].iloc[-1]
+
+            latest_date = df["Date"].iloc[-1].strftime("%b %Y")
+
+            with col:
+
+                st.metric(
+                    label=name,
+                    value=f"{latest_value:,.2f}",
+                    help=f"Latest observation: {latest_date}"
+                )
     st.markdown("---")
 
     view_type = st.radio(
