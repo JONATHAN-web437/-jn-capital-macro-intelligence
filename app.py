@@ -1862,35 +1862,85 @@ elif page == "Economic Calendar":
             "The calendar connected, but no events were returned."
         )
 
-    # ==========================================
+      # ==========================================
     # PROCESS LIVE EVENTS
     # ==========================================
 
     processed_events = []
+
+    now_utc = datetime.now(ZoneInfo("UTC"))
 
     for event in calendar_events:
 
         try:
 
             utc_time = datetime.fromisoformat(
-                event["time"].replace("Z", "+00:00")
+                str(event["time"]).replace("Z", "+00:00")
+            )
+
+            # Ensure timezone-aware UTC timestamp
+            if utc_time.tzinfo is None:
+                utc_time = utc_time.replace(
+                    tzinfo=ZoneInfo("UTC")
+                )
+
+            utc_time = utc_time.astimezone(
+                ZoneInfo("UTC")
             )
 
             local_time = utc_time.astimezone(
                 ZoneInfo("Africa/Kampala")
             )
 
-            actual = event.get("actual") or "Not released"
+            # Preserve legitimate zero values
+            actual = event.get("actual")
+            forecast = event.get("forecast")
+            previous = event.get("previous")
 
-            forecast = event.get("forecast") or "Not available"
+            actual = (
+                str(actual).strip()
+                if actual is not None and str(actual).strip()
+                else "Not released"
+            )
 
-            previous = event.get("previous") or "Not available"
+            forecast = (
+                str(forecast).strip()
+                if forecast is not None and str(forecast).strip()
+                else "Not available"
+            )
 
-            status = event.get("status") or "Unknown"
+            previous = (
+                str(previous).strip()
+                if previous is not None and str(previous).strip()
+                else "Not available"
+            )
 
-            if actual != "Not released":
+            provider_status = str(
+                event.get("status", "scheduled")
+            ).lower().strip()
+
+            # Determine event status using provider status,
+            # release timestamp and actual availability.
+
+            if provider_status == "moved":
+
+                status = "Rescheduled"
+
+            elif provider_status == "tentative":
+
+                status = "Tentative"
+
+            elif utc_time > now_utc:
+
+                status = "Upcoming"
+
+            elif actual != "Not released":
 
                 status = "Released"
+
+            else:
+
+                status = "Awaiting Data"
 
             processed_events.append({
 
@@ -1904,9 +1954,13 @@ elif page == "Economic Calendar":
                     "%H:%M"
                 ),
 
-                "Currency": event.get("currency", "N/A"),
+                "Currency": event.get(
+                    "currency", "N/A"
+                ),
 
-                "Economic Event": event.get("title", "Unknown"),
+                "Economic Event": event.get(
+                    "title", "Unknown"
+                ),
 
                 "Impact": str(
                     event.get("impact", "Unknown")
@@ -1918,10 +1972,12 @@ elif page == "Economic Calendar":
 
                 "Actual": actual,
 
-                "Status": status.replace("_", " ").title(),
+                "Status": status,
 
                 "Data Confidence": str(
-                    event.get("confidence", "Not specified")
+                    event.get(
+                        "confidence", "Not specified"
+                    )
                 ).replace("_", " ").title()
 
             })
@@ -1929,7 +1985,6 @@ elif page == "Economic Calendar":
         except Exception:
 
             continue
-
     # ==========================================
     # CALENDAR DASHBOARD
     # ==========================================
@@ -2286,8 +2341,9 @@ elif page == "Economic Calendar":
         surprise_results = []
 
         usd_releases = df_calendar[
-            df_calendar["Currency"] == "USD"
-        ]
+            (df_calendar["Currency"] == "USD") &
+            (df_calendar["Status"] == "Released")
+        ].copy()
 
         for _, row in usd_releases.iterrows():
 
