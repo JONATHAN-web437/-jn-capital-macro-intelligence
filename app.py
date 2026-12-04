@@ -73,296 +73,288 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 st.sidebar.markdown("---")
 
+# ==========================================
+# JN CAPITAL GLOBAL BRANDING
+# ==========================================
+
+logo_path = os.path.join(
+    BASE_DIR,
+    "jn_capital_logo.png"
+)
+
+if os.path.exists(logo_path):
+
+    logo_left, logo_center, logo_right = st.columns([1, 2, 1])
+
+    with logo_center:
+        st.image(
+            logo_path,
+            width=190
+        )
+
+st.markdown("---")
+# --------------------------------------------------
+# LOAD ECONOMIC DATA
+# --------------------------------------------------
+
+data = load_dashboard_data()
+yield_history, yield_error = load_yield_curve_history(years=2)
+st.sidebar.markdown("---")
+
+if data.get("configured"):
+    st.sidebar.success("FRED: Connected")
+else:
+    st.sidebar.error("FRED: Not Connected")
+
+
+# --------------------------------------------------
+# HELPER FUNCTION
+# --------------------------------------------------
+
+def number(value):
+    try:
+        return float(value)
+    except (ValueError, TypeError):
+        return None
+
+
+# --------------------------------------------------
+# OVERVIEW
+# --------------------------------------------------
+
 if page == "Overview":
 
-    # ==========================================
-    # JN CAPITAL OFFICIAL LOGO
-    # ==========================================
+    st.markdown("# Macro Intelligence")
 
-    logo_path = os.path.join(
-        BASE_DIR,
-        "jn_capital_banner.png"
+    st.markdown(
+        "**Cross-asset research â€¢ Economic monitoring â€¢ Macro context**"
     )
 
-    if os.path.exists(logo_path):
-
-        left, center, right = st.columns([1, 2, 1])
-
-        with center:
-
-            st.image(
-                logo_path,
-                width=190
-            )
+    st.caption(
+        f"Dashboard refresh: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} (local)"
+    )
 
     st.markdown("---")
 
-    # --------------------------------------------------
-    # LOAD ECONOMIC DATA
-    # --------------------------------------------------
+    # MAIN ECONOMIC INDICATORS
 
-    data = load_dashboard_data()
-    yield_history, yield_error = load_yield_curve_history(years=2)
-    st.sidebar.markdown("---")
+    a, b, c, d = st.columns(4)
 
-    if data.get("configured"):
-        st.sidebar.success("FRED: Connected")
+    metric_card(
+        a,
+        "US 10Y Treasury",
+        f"{data.get('10y', 'â€”')}%",
+        "FRED: DGS10"
+    )
+
+    metric_card(
+        b,
+        "US 2Y Treasury",
+        f"{data.get('2y', 'â€”')}%",
+        "FRED: DGS2"
+    )
+
+    metric_card(
+        c,
+        "Fed Funds Rate",
+        f"{data.get('fed', 'â€”')}%",
+        "FRED: FEDFUNDS"
+    )
+
+    metric_card(
+        d,
+        "US CPI",
+        data.get("cpi", "â€”"),
+        "FRED: CPIAUCSL"
+    )
+
+    st.markdown("---")
+
+    # TREASURY YIELD SPREAD
+
+    st.subheader("Treasury Yield Curve")
+
+    ten_year = number(data.get("10y"))
+    two_year = number(data.get("2y"))
+
+    if ten_year is not None and two_year is not None:
+
+        spread = ten_year - two_year
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            st.metric(
+                "10Y - 2Y Yield Spread",
+                f"{spread * 100:.0f} basis points"
+            )
+
+        with col2:
+            if spread > 0:
+                st.success("Yield curve: Positively sloped")
+            elif spread < 0:
+                st.warning("Yield curve: Inverted")
+            else:
+                st.info("Yield curve: Approximately flat")
+
     else:
-        st.sidebar.error("FRED: Not Connected")
+        st.warning("Treasury spread unavailable.")
 
+    st.markdown("---")
+    # HISTORICAL TREASURY YIELD CURVE
 
-    # --------------------------------------------------
-    # HELPER FUNCTION
-    # --------------------------------------------------
+    st.subheader("Historical Treasury Yield Curve")
 
-    def number(value):
-        try:
-            return float(value)
-        except (ValueError, TypeError):
-            return None
+    if yield_error:
 
+        st.warning(f"Historical yield data unavailable: {yield_error}")
 
-    # --------------------------------------------------
-    # OVERVIEW
-    # --------------------------------------------------
+    elif not yield_history.empty:
 
-    if page == "Overview":
+        chart_data = yield_history.set_index("date")
 
-        st.markdown("# Macro Intelligence")
+        # Historical Treasury yields
 
-        st.markdown(
-            "**Cross-asset research â€¢ Economic monitoring â€¢ Macro context**"
+        st.markdown("#### US 10-Year vs 2-Year Treasury Yields")
+
+        st.line_chart(
+            chart_data[["10Y", "2Y"]],
+            height=350
         )
 
-        st.caption(
-            f"Dashboard refresh: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} (local)"
+        # Historical yield spread
+
+        st.markdown("#### Historical 10Yâ€“2Y Yield Spread")
+
+        st.line_chart(
+            chart_data[["Spread_bps"]],
+            height=300
         )
 
-        st.markdown("---")
+        # Current curve analysis
 
-        # MAIN ECONOMIC INDICATORS
+        latest_spread = chart_data["Spread_bps"].iloc[-1]
 
-        a, b, c, d = st.columns(4)
+        col1, col2, col3 = st.columns(3)
 
-        metric_card(
-            a,
-            "US 10Y Treasury",
-            f"{data.get('10y', 'â€”')}%",
-            "FRED: DGS10"
-        )
+        with col1:
 
-        metric_card(
-            b,
-            "US 2Y Treasury",
-            f"{data.get('2y', 'â€”')}%",
-            "FRED: DGS2"
-        )
-
-        metric_card(
-            c,
-            "Fed Funds Rate",
-            f"{data.get('fed', 'â€”')}%",
-            "FRED: FEDFUNDS"
-        )
-
-        metric_card(
-            d,
-            "US CPI",
-            data.get("cpi", "â€”"),
-            "FRED: CPIAUCSL"
-        )
-
-        st.markdown("---")
-
-        # TREASURY YIELD SPREAD
-
-        st.subheader("Treasury Yield Curve")
-
-        ten_year = number(data.get("10y"))
-        two_year = number(data.get("2y"))
-
-        if ten_year is not None and two_year is not None:
-
-            spread = ten_year - two_year
-
-            col1, col2 = st.columns(2)
-
-            with col1:
-                st.metric(
-                    "10Y - 2Y Yield Spread",
-                    f"{spread * 100:.0f} basis points"
-                )
-
-            with col2:
-                if spread > 0:
-                    st.success("Yield curve: Positively sloped")
-                elif spread < 0:
-                    st.warning("Yield curve: Inverted")
-                else:
-                    st.info("Yield curve: Approximately flat")
-
-        else:
-            st.warning("Treasury spread unavailable.")
-
-        st.markdown("---")
-        # HISTORICAL TREASURY YIELD CURVE
-
-        st.subheader("Historical Treasury Yield Curve")
-
-        if yield_error:
-
-            st.warning(f"Historical yield data unavailable: {yield_error}")
-
-        elif not yield_history.empty:
-
-            chart_data = yield_history.set_index("date")
-
-            # Historical Treasury yields
-
-            st.markdown("#### US 10-Year vs 2-Year Treasury Yields")
-
-            st.line_chart(
-                chart_data[["10Y", "2Y"]],
-                height=350
+            st.metric(
+                "Current Yield Spread",
+                f"{latest_spread:.1f} bps"
             )
 
-            # Historical yield spread
+        with col2:
 
-            st.markdown("#### Historical 10Yâ€“2Y Yield Spread")
+            if latest_spread > 0:
+                st.success("Curve: Positively sloped")
 
-            st.line_chart(
-                chart_data[["Spread_bps"]],
-                height=300
-            )
+            elif latest_spread < 0:
+                st.error("Curve: Inverted")
 
-            # Current curve analysis
+            else:
+                st.info("Curve: Flat")
 
-            latest_spread = chart_data["Spread_bps"].iloc[-1]
+        with col3:
 
-            col1, col2, col3 = st.columns(3)
+            if len(chart_data) >= 6:
 
-            with col1:
+                previous = chart_data.iloc[-6]
+                latest = chart_data.iloc[-1]
 
-                st.metric(
-                    "Current Yield Spread",
-                    f"{latest_spread:.1f} bps"
-                )
+                change_10y = (latest["10Y"] - previous["10Y"]) * 100
+                change_2y = (latest["2Y"] - previous["2Y"]) * 100
 
-            with col2:
+                movement = latest_spread - previous["Spread_bps"]
 
-                if latest_spread > 0:
-                    st.success("Curve: Positively sloped")
+                if movement > 1:
 
-                elif latest_spread < 0:
-                    st.error("Curve: Inverted")
+                    st.success("Curve: Steepening")
 
-                else:
-                    st.info("Curve: Flat")
+                    if change_10y > 0 and change_10y > change_2y:
+                        st.write("Classification: Bear steepening")
 
-            with col3:
-
-                if len(chart_data) >= 6:
-
-                    previous = chart_data.iloc[-6]
-                    latest = chart_data.iloc[-1]
-
-                    change_10y = (latest["10Y"] - previous["10Y"]) * 100
-                    change_2y = (latest["2Y"] - previous["2Y"]) * 100
-
-                    movement = latest_spread - previous["Spread_bps"]
-
-                    if movement > 1:
-
-                        st.success("Curve: Steepening")
-
-                        if change_10y > 0 and change_10y > change_2y:
-                            st.write("Classification: Bear steepening")
-
-                        elif change_2y < 0 and change_2y < change_10y:
-                            st.write("Classification: Bull steepening")
-
-                        else:
-                            st.write("Classification: Mixed steepening")
-
-                    elif movement < -1:
-
-                        st.warning("Curve: Flattening")
-
-                        if change_2y > 0 and change_2y > change_10y:
-                            st.write("Classification: Bear flattening")
-
-                        elif change_10y < 0 and change_10y < change_2y:
-                            st.write("Classification: Bull flattening")
-
-                        else:
-                            st.write("Classification: Mixed flattening")
+                    elif change_2y < 0 and change_2y < change_10y:
+                        st.write("Classification: Bull steepening")
 
                     else:
+                        st.write("Classification: Mixed steepening")
 
-                        st.info("Curve: Relatively unchanged")
+                elif movement < -1:
+
+                    st.warning("Curve: Flattening")
+
+                    if change_2y > 0 and change_2y > change_10y:
+                        st.write("Classification: Bear flattening")
+
+                    elif change_10y < 0 and change_10y < change_2y:
+                        st.write("Classification: Bull flattening")
+
+                    else:
+                        st.write("Classification: Mixed flattening")
 
                 else:
 
-                    st.info("Insufficient historical observations")
+                    st.info("Curve: Relatively unchanged")
 
+            else:
 
+                st.info("Insufficient historical observations")
 
+        st.caption(
+            "Steepening/flattening compares the latest spread "
+            "with its level five trading observations earlier."
+        )
 
+    else:
 
-            st.caption(
-                "Steepening/flattening compares the latest spread "
-                "with its level five trading observations earlier."
-            )
+        st.warning("No historical Treasury observations available.")
 
-        else:
+    st.markdown("---")
+    # ECONOMIC OBSERVATIONS
 
-            st.warning("No historical Treasury observations available.")
+    st.subheader("Latest Economic Observations")
 
-        st.markdown("---")
-        # ECONOMIC OBSERVATIONS
+    table = data.get("table", [])
 
-        st.subheader("Latest Economic Observations")
+    if table:
+        st.dataframe(
+            table,
+            width="stretch",
+            hide_index=True
+        )
+    else:
+        st.warning("No economic observations available.")
 
-        table = data.get("table", [])
+    st.markdown("---")
 
-        if table:
-            st.dataframe(
-                table,
-                width="stretch",
-                hide_index=True
-            )
-        else:
-            st.warning("No economic observations available.")
+    # RESEARCH WORKFLOW
 
-        st.markdown("---")
+    left, right = st.columns([1.5, 1])
 
-        # RESEARCH WORKFLOW
+    with left:
 
-        left, right = st.columns([1.5, 1])
+        st.subheader("Macro Research Framework")
 
-        with left:
+        st.markdown("""
+        1. Review the latest economic data and publication dates.
+        2. Identify the direction and momentum of macro indicators.
+        3. Assess potential transmission to yields, FX, commodities and equities.
+        4. Develop market scenarios and identify invalidation conditions.
+        """)
 
-            st.subheader("Macro Research Framework")
+    with right:
 
-            st.markdown("""
-            1. Review the latest economic data and publication dates.
-            2. Identify the direction and momentum of macro indicators.
-            3. Assess potential transmission to yields, FX, commodities and equities.
-            4. Develop market scenarios and identify invalidation conditions.
-            """)
+        st.subheader("Research Coverage")
 
-        with right:
-
-            st.subheader("Research Coverage")
-
-            st.markdown("""
-            - **Rates:** Treasury curve and policy rates
-            - **Inflation:** CPI and PCE
-            - **Labour:** Payrolls and unemployment
-            - **Positioning:** CFTC Commitment of Traders
-            - **Commodities:** Gold, energy and metals
-            - **Currencies:** USD and major forex pairs
-            """)
+        st.markdown("""
+        - **Rates:** Treasury curve and policy rates
+        - **Inflation:** CPI and PCE
+        - **Labour:** Payrolls and unemployment
+        - **Positioning:** CFTC Commitment of Traders
+        - **Commodities:** Gold, energy and metals
+        - **Currencies:** USD and major forex pairs
+        """)
 
 
 # --------------------------------------------------
@@ -750,10 +742,10 @@ elif page == "Asset Scorecard":
             "GBPUSD": "BRITISH POUND",
             "USDJPY": "JAPANESE YEN",
             "AUDUSD": "AUSTRALIAN DOLLAR",
-            "NZDUSD": "NEW ZEALAND DOLLAR",
+            "NZDUSD": "NZ DOLLAR",
             "USDCAD": "CANADIAN DOLLAR",
             "USDCHF": "SWISS FRANC",
-            "DXY": "U.S. DOLLAR INDEX",
+            "DXY": "USD INDEX",
             "US30": "DJIA",
             "NAS100": "NASDAQ-100",
             "SPX500": "S&P 500"
@@ -787,20 +779,46 @@ elif page == "Asset Scorecard":
         category_scores.iterrows()
     ):
         with column:
-
             score = row["Score"]
+            bias = str(row["Bias"]).upper()
+
+            if "BULLISH" in bias:
+                bias_color = "#2196F3"
+
+            elif "BEARISH" in bias:
+                bias_color = "#E53935"
+
+            elif "NEUTRAL" in bias:
+                bias_color = "#D4A017"
+
+            else:
+                bias_color = "#999999"
 
             if score is None or pd.isna(score):
-                st.metric(
-                    row["Category"],
-                    "Unavailable"
-                )
+                score_display = "Unavailable"
             else:
-                st.metric(
-                    row["Category"],
-                    f"{score:.1f}/100",
-                    row["Bias"]
-                )
+                score_display = f"{score:.1f}/100"
+
+            st.markdown(
+                f"""
+                <div style="text-align: center;">
+                    <div style="font-size: 14px; font-weight: 600;">
+                        {row['Category']}
+                    </div>
+                    <div style="font-size: 25px; font-weight: 700;">
+                        {score_display}
+                    </div>
+                    <div style="
+                        color: {bias_color};
+                        font-size: 16px;
+                        font-weight: 700;
+                    ">
+                        {bias}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
 
             st.caption(
                 f"Coverage: {row['Coverage']}"
@@ -1071,25 +1089,52 @@ elif page == "Asset Scorecard":
                 f"Alignment: {technical_result['alignment']}"
             )
 
-            timeframe_results = technical_result["timeframes"]
+            timeframe_results = technical_result.get("timeframes") or {}
+
+            def get_timeframe_value(name, field):
+
+                result = timeframe_results.get(name)
+
+                if not isinstance(result, dict):
+                    return "Unavailable"
+
+                value = result.get(field)
+
+                if value is None:
+                    return "Unavailable"
+
+                if field == "timestamp":
+
+                    timestamp = pd.to_datetime(value, errors="coerce")
+
+                    if pd.isna(timestamp):
+                        return "Unavailable"
+
+                    return timestamp.strftime("%d %b %H:%M")
+
+                return str(value)
+
+            daily_score = get_timeframe_value("Daily", "score")
+            h4_score = get_timeframe_value("H4", "score")
+            h1_score = get_timeframe_value("H1", "score")
 
             st.caption(
-                f"D1: {timeframe_results['Daily']['score']}/100"
-                f" | H4: {timeframe_results['H4']['score']}/100"
-                f" | H1: {timeframe_results['H1']['score']}/100"
+                f"D1: {daily_score}"
+                f" | H4: {h4_score}"
+                f" | H1: {h1_score}"
             )
 
             st.caption(
-                f"RSI â€” D1: {timeframe_results['Daily']['rsi_condition']}"
-                f" | H4: {timeframe_results['H4']['rsi_condition']}"
-                f" | H1: {timeframe_results['H1']['rsi_condition']}"
+                f"RSI - D1: {get_timeframe_value('Daily', 'rsi_condition')}"
+                f" | H4: {get_timeframe_value('H4', 'rsi_condition')}"
+                f" | H1: {get_timeframe_value('H1', 'rsi_condition')}"
             )
 
             st.caption(
                 "Latest candles (UTC): "
-                f"D1 {timeframe_results['Daily']['timestamp'].strftime('%d %b %H:%M')}"
-                f" | H4 {timeframe_results['H4']['timestamp'].strftime('%d %b %H:%M')}"
-                f" | H1 {timeframe_results['H1']['timestamp'].strftime('%d %b %H:%M')}"
+                f"D1 {get_timeframe_value('Daily', 'timestamp')}"
+                f" | H4 {get_timeframe_value('H4', 'timestamp')}"
+                f" | H1 {get_timeframe_value('H1', 'timestamp')}"
             )
 
         else:
@@ -1172,8 +1217,22 @@ elif page == "Asset Scorecard":
         else:
             assetmeter_bias = "VERY BEARISH"
 
+        if "BULLISH" in assetmeter_bias:
+            bias_color = "#2196F3"
+
+        elif "BEARISH" in assetmeter_bias:
+            bias_color = "#E53935"
+
+        else:
+            bias_color = "#D4A017"
+
         st.markdown(
-            f"### OVERALL MARKET BIAS: {assetmeter_bias}"
+            f"""
+            <h3 style="color: {bias_color};">
+                OVERALL MARKET BIAS: {assetmeter_bias}
+            </h3>
+            """,
+            unsafe_allow_html=True
         )
 
         st.metric(

@@ -1216,7 +1216,11 @@ def calculate_scorecard_economic_data():
             "Category": category,
             "Indicator": name,
             "Latest Value": round(latest_value, 3),
-            "Observation Date": latest["Date"].strftime("%Y-%m-%d"),
+            "Observation Date": (
+    f"Q{latest['Date'].quarter} {latest['Date'].year}"
+    if key == "gdp_growth"
+    else latest["Date"].strftime("%Y-%m-%d")
+),
             "Status": "Available"
         })
 
@@ -2104,7 +2108,7 @@ def load_cot_market_data(dataset_id, market_keyword):
                 url,
                 params=params,
                 headers=headers,
-                timeout=60
+                timeout=20
             )
 
             response.raise_for_status()
@@ -2154,7 +2158,7 @@ def load_tff_market_data(market_keyword):
                 url,
                 params=params,
                 headers=headers,
-                timeout=60
+                timeout=20
             )
 
             response.raise_for_status()
@@ -2540,7 +2544,7 @@ def load_biquote_ohlc(
         response = requests.get(
             url,
             params=params,
-            timeout=30
+            timeout=15
         )
 
         response.raise_for_status()
@@ -2945,27 +2949,18 @@ def calculate_timeframe_score(df):
 # ==========================================
 
 @st.cache_data(ttl=900)
+@st.cache_data(ttl=900)
 def calculate_multi_timeframe_analysis(symbol="XAUUSD"):
 
     timeframes = {
-        "Daily": {
-            "interval": "1d",
-            "weight": 0.50
-        },
-        "H4": {
-            "interval": "4h",
-            "weight": 0.30
-        },
-        "H1": {
-            "interval": "1h",
-            "weight": 0.20
-        }
+        "Daily": {"interval": "1d", "weight": 0.50},
+        "H4": {"interval": "4h", "weight": 0.30},
+        "H1": {"interval": "1h", "weight": 0.20}
     }
 
     results = {}
 
     def analyse_timeframe(settings):
-
         df = load_biquote_ohlc(
             symbol,
             settings["interval"],
@@ -2984,56 +2979,55 @@ def calculate_multi_timeframe_analysis(symbol="XAUUSD"):
         }
 
         for name, future in futures.items():
-            results[name] = future.result()
+            try:
+                results[name] = future.result()
+            except Exception:
+                results[name] = None
 
-    # --------------------------------------
-    # CHECK DATA AVAILABILITY
-    # --------------------------------------
+    # Keep only available timeframe results
+    available = {
+        name: result
+        for name, result in results.items()
+        if result is not None
+    }
 
-    if any(result is None for result in results.values()):
+    if not available:
         return None
 
-    # --------------------------------------
-    # COMBINE TIMEFRAME SCORES
-    # --------------------------------------
+    # Rebalance weights across available timeframes
+    total_weight = sum(
+        timeframes[name]["weight"]
+        for name in available
+    )
 
     combined_score = round(
-        results["Daily"]["score"] * 0.50
-        + results["H4"]["score"] * 0.30
-        + results["H1"]["score"] * 0.20
+        sum(
+            available[name]["score"]
+            * timeframes[name]["weight"]
+            for name in available
+        ) / total_weight
     )
 
     if combined_score >= 80:
         overall_bias = "VERY BULLISH"
-
     elif combined_score >= 60:
         overall_bias = "BULLISH"
-
     elif combined_score >= 41:
         overall_bias = "NEUTRAL"
-
     elif combined_score >= 21:
         overall_bias = "BEARISH"
-
     else:
         overall_bias = "VERY BEARISH"
 
-    # --------------------------------------
-    # TIMEFRAME AGREEMENT
-    # --------------------------------------
-
     biases = [
-        results["Daily"]["bias"],
-        results["H4"]["bias"],
-        results["H1"]["bias"]
+        result["bias"]
+        for result in available.values()
     ]
 
     if all("BULLISH" in bias for bias in biases):
-        alignment = "ALL TIMEFRAMES BULLISH"
-
+        alignment = "ALL AVAILABLE TIMEFRAMES BULLISH"
     elif all("BEARISH" in bias for bias in biases):
-        alignment = "ALL TIMEFRAMES BEARISH"
-
+        alignment = "ALL AVAILABLE TIMEFRAMES BEARISH"
     else:
         alignment = "MIXED TIMEFRAME SIGNALS"
 
